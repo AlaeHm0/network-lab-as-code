@@ -4,6 +4,7 @@
 set -euo pipefail
 LAB=wan
 vtysh() { docker exec "clab-$LAB-$1" vtysh "${@:2}"; }
+peer_mtu() { docker exec "clab-$LAB-a-edge" cat /sys/class/net/eth2/mtu; }
 
 case "${1:-}" in
   ospf-mtu)
@@ -12,7 +13,7 @@ case "${1:-}" in
     # neighbour never reaches Full and site A loses its routes. Expected: verify FAILS.
     docker exec "clab-$LAB-a-core" ip link set eth1 mtu 1400
     vtysh a-core -c 'configure terminal' -c 'interface eth1' -c 'no ip ospf area 0' -c 'ip ospf area 0'
-    echo "broken: a-core eth1 MTU 1400, a-edge side still 1500"
+    echo "broken: a-core eth1 MTU 1400, a-edge eth2 MTU $(peer_mtu)"
     ;;
   bgp-hijack)
     # Site B announces a more specific slice of site C's space (10.3.10.0/24). Without
@@ -30,7 +31,9 @@ case "${1:-}" in
   fix)
     # ospfd keeps the MTU it read when the interface joined OSPF: restoring the link MTU
     # isn't enough, take the interface out of OSPF and put it back.
-    docker exec "clab-$LAB-a-core" ip link set eth1 mtu 1500
+    # Copy the MTU from the other end of the link (containerlab uses 9500, not 1500:
+    # assuming 1500 here kept the mismatch alive, see docs/incidents/002).
+    docker exec "clab-$LAB-a-core" ip link set eth1 mtu "$(peer_mtu)"
     vtysh a-core -c 'configure terminal' -c 'interface eth1' -c 'no ip ospf area 0' -c 'ip ospf area 0'
     vtysh b-edge -c 'configure terminal' \
       -c 'router bgp 65002' -c 'address-family ipv4 unicast' -c 'no network 10.3.10.0/24' \
