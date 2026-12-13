@@ -1,0 +1,79 @@
+! {{ name }}: generated from lab.yml by scripts/render.py. Do not edit by hand.
+frr defaults traditional
+hostname {{ name }}
+log stdout informational
+service integrated-vtysh-config
+!
+{% for i in interfaces %}
+interface {{ i.iface }}
+ description {{ i.kind }} to {{ i.peer }}
+ ip address {{ i.ip }}
+{% if i.ospf %}
+ ip ospf area 0
+{% if i.passive %}
+ ip ospf passive
+{% else %}
+ ip ospf network point-to-point
+{% endif %}
+{% endif %}
+exit
+!
+{% endfor %}
+{% if aggregate %}
+! Anchor route: lets BGP announce the whole site /16 while traffic inside the site
+! follows the more specific connected/OSPF routes. Unknown site addresses are dropped here.
+ip route {{ aggregate }} Null0
+!
+{% endif %}
+{% if ospf %}
+router ospf
+ ospf router-id {{ router_id }}
+{% if asn %}
+ ! The edge is the site's way out: give the core routers a default route.
+ default-information originate always
+{% endif %}
+exit
+!
+{% endif %}
+{% if asn %}
+{% for n in neighbors %}
+ip prefix-list FROM-{{ n.name | upper }} seq 10 permit {{ n.allowed }} le 24
+{% endfor %}
+{% if aggregate %}
+ip prefix-list OWN seq 10 permit {{ aggregate }}
+{% endif %}
+!
+router bgp {{ asn }}
+ bgp router-id {{ router_id }}
+ bgp log-neighbor-changes
+{% for n in neighbors %}
+ neighbor {{ n.ip }} remote-as {{ n.asn }}
+ neighbor {{ n.ip }} description {{ n.name }}
+{% endfor %}
+ !
+ address-family ipv4 unicast
+{% if aggregate %}
+  network {{ aggregate }}
+{% endif %}
+{% for n in neighbors %}
+  neighbor {{ n.ip }} route-map IN-{{ n.name | upper }} in
+  neighbor {{ n.ip }} route-map OUT-{{ n.name | upper }} out
+{% endfor %}
+ exit-address-family
+exit
+!
+{% for n in neighbors %}
+! {{ n.name }}: {{ "accept only its own site prefix (no leaks, no hijacks)" if n.allowed != "0.0.0.0/0" else "accept what the provider sends" }}
+route-map IN-{{ n.name | upper }} permit 10
+ match ip address prefix-list FROM-{{ n.name | upper }}
+exit
+!
+route-map OUT-{{ n.name | upper }} permit 10
+{% if aggregate %}
+ match ip address prefix-list OWN
+{% endif %}
+exit
+!
+{% endfor %}
+{% endif %}
+end

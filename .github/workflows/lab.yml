@@ -1,0 +1,85 @@
+# Boot the whole WAN on a GitHub runner, check it, break it on purpose, check that the
+# checks notice, repair it, check again. A config change that breaks routing fails here.
+name: lab
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Render configs from lab.yml
+        run: |
+          pip install --quiet jinja2 pyyaml
+          python scripts/render.py
+          echo '### Generated config: a-edge' >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; cat build/configs/a-edge/frr.conf; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install containerlab
+        run: bash -c "$(curl -sL https://get.containerlab.dev)"
+
+      - name: Deploy the lab
+        working-directory: build
+        run: sudo containerlab deploy -t lab.clab.yml
+
+      - name: Verify (expect PASS)
+        run: sudo bash scripts/verify.sh 120
+
+      - name: Break OSPF with an MTU mismatch (verify must FAIL)
+        run: |
+          sudo bash scripts/break.sh ospf-mtu
+          sleep 15
+          if sudo bash scripts/verify.sh 20; then
+            echo "::error::verify.sh passed on a broken lab: the checks are useless"
+            exit 1
+          fi
+          echo "verify.sh failed as expected"
+          sudo docker exec clab-wan-a-edge vtysh -c 'show ip ospf neighbor'
+
+      - name: Site B hijacks part of site C (filter must hold, verify PASS)
+        run: |
+          sudo bash scripts/break.sh fix
+          sudo bash scripts/break.sh bgp-hijack
+          sleep 10
+          sudo docker exec clab-wan-b-edge vtysh -c 'show bgp ipv4 unicast'
+          sudo docker exec clab-wan-isp vtysh -c 'show bgp ipv4 unicast'
+          sudo bash scripts/verify.sh 60
+
+      - name: Repair and verify (expect PASS)
+        run: |
+          sudo bash scripts/break.sh fix
+          sudo bash scripts/verify.sh 120
+
+      - name: Collect router state
+        if: always()
+        run: |
+          mkdir -p evidence
+          for r in isp a-edge a-core b-edge c-edge; do
+            for cmd in 'show running-config' 'show ip route' 'show bgp ipv4 unicast summary' 'show ip ospf neighbor'; do
+              echo "### $r: $cmd" >> "evidence/$r.txt"
+              sudo docker exec "clab-wan-$r" vtysh -c "$cmd" >> "evidence/$r.txt" 2>&1 || true
+            done
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab-evidence
+          path: |
+            evidence/
+            build/
+
+      - name: Destroy
+        if: always()
+        working-directory: build
+        run: sudo containerlab destroy -t lab.clab.yml --cleanup || true
