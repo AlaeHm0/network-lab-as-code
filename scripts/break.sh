@@ -29,8 +29,8 @@ case "${1:-}" in
     echo "b-edge now announces 10.3.10.0/24 (site C's LAN)"
     ;;
   fix)
-    # ospfd keeps the MTU it read when the interface joined OSPF: restoring the link MTU
-    # isn't enough, take the interface out of OSPF and put it back.
+    # Restore the MTU, then take the interface out of OSPF and back in so the adjacency
+    # restarts at once instead of waiting for retransmissions.
     # Copy the MTU from the other end of the link (containerlab uses 9500, not 1500:
     # assuming 1500 here kept the mismatch alive, see docs/incidents/002).
     docker exec "clab-$LAB-a-core" ip link set eth1 mtu "$(peer_mtu)"
