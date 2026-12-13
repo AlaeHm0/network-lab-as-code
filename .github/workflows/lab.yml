@@ -46,19 +46,25 @@ jobs:
           echo "verify.sh failed as expected"
           sudo docker exec clab-wan-a-edge vtysh -c 'show ip ospf neighbor'
 
-      - name: Site B hijacks part of site C (filter must hold, verify PASS)
+      - name: Repair OSPF and verify (expect PASS)
         run: |
           sudo bash scripts/break.sh fix
+          sudo bash scripts/verify.sh 90
+
+      - name: Site B hijacks part of site C (filter must hold, verify PASS)
+        run: |
           sudo bash scripts/break.sh bgp-hijack
           sleep 10
-          sudo docker exec clab-wan-b-edge vtysh -c 'show bgp ipv4 unicast'
+          echo "--- b-edge announces it:"
+          sudo docker exec clab-wan-b-edge vtysh -c 'show bgp ipv4 unicast neighbors 100.64.0.5 advertised-routes'
+          echo "--- the provider dropped it:"
           sudo docker exec clab-wan-isp vtysh -c 'show bgp ipv4 unicast'
           sudo bash scripts/verify.sh 60
 
       - name: Repair and verify (expect PASS)
         run: |
           sudo bash scripts/break.sh fix
-          sudo bash scripts/verify.sh 120
+          sudo bash scripts/verify.sh 90
 
       - name: Collect router state
         if: always()

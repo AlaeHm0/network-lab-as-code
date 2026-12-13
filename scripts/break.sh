@@ -8,34 +8,35 @@ vtysh() { docker exec "clab-$LAB-$1" vtysh "${@:2}"; }
 case "${1:-}" in
   ospf-mtu)
     # Classic OSPF fault: MTU mismatch. Hellos still pass, but the database exchange
-    # stalls, so the neighbour never reaches Full and site A loses its routes.
-    # Expected: verify.sh FAILS.
+    # stalls (a router rejects DBD packets announcing a bigger MTU than its own), so the
+    # neighbour never reaches Full and site A loses its routes. Expected: verify FAILS.
     docker exec "clab-$LAB-a-core" ip link set eth1 mtu 1400
-    vtysh a-edge -c 'clear ip ospf process'
+    vtysh a-core -c 'configure terminal' -c 'interface eth1' -c 'no ip ospf area 0' -c 'ip ospf area 0'
     echo "broken: a-core eth1 MTU 1400, a-edge side still 1500"
     ;;
   bgp-hijack)
     # Site B announces a more specific slice of site C's space (10.3.10.0/24). Without
     # filtering, the provider would prefer it (longest prefix wins) and send site C's
     # traffic to site B. The provider's inbound prefix-list must drop it.
-    # Expected: verify.sh still PASSES.
+    # The static route (pointing at the provider, so B's own traffic is unaffected) puts the
+    # prefix in B's routing table: FRR only announces a `network` that exists there.
+    # Expected: verify still PASSES and the provider's table is unchanged.
     vtysh b-edge -c 'configure terminal' \
+      -c 'ip route 10.3.10.0/24 100.64.0.5' \
       -c 'ip prefix-list OWN seq 20 permit 10.3.10.0/24' \
       -c 'router bgp 65002' -c 'address-family ipv4 unicast' -c 'network 10.3.10.0/24'
     echo "b-edge now announces 10.3.10.0/24 (site C's LAN)"
     ;;
   fix)
-    # Restoring the MTU isn't enough: ospfd keeps the MTU it read when the interface came
-    # up. Bounce the link so it re-reads it, then restart the adjacency on both sides.
+    # ospfd keeps the MTU it read when the interface joined OSPF: restoring the link MTU
+    # isn't enough, take the interface out of OSPF and put it back.
     docker exec "clab-$LAB-a-core" ip link set eth1 mtu 1500
-    docker exec "clab-$LAB-a-core" ip link set eth1 down
-    docker exec "clab-$LAB-a-core" ip link set eth1 up
-    vtysh a-core -c 'clear ip ospf process'
+    vtysh a-core -c 'configure terminal' -c 'interface eth1' -c 'no ip ospf area 0' -c 'ip ospf area 0'
     vtysh b-edge -c 'configure terminal' \
       -c 'router bgp 65002' -c 'address-family ipv4 unicast' -c 'no network 10.3.10.0/24' \
       -c 'exit-address-family' -c 'exit' \
-      -c 'no ip prefix-list OWN seq 20 permit 10.3.10.0/24' || true
-    vtysh a-edge -c 'clear ip ospf process'
+      -c 'no ip prefix-list OWN seq 20 permit 10.3.10.0/24' \
+      -c 'no ip route 10.3.10.0/24 100.64.0.5' 2>/dev/null || true
     echo "restored"
     ;;
   *)
