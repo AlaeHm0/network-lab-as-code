@@ -29,8 +29,11 @@ ip route {{ aggregate }} Null0
 router ospf
  ospf router-id {{ router_id }}
 {% if asn %}
- ! The edge is the site's way out: give the core routers a default route.
- default-information originate always
+ ! The edge is the site's way out: give the core routers the other sites' prefixes.
+ ! Not a default route: in containerlab every node already has a kernel default route
+ ! (management network, distance 0) that beats an OSPF default (110). Specific prefixes
+ ! win by longest match. See docs/incidents/001-default-route-shadowed.md.
+ redistribute bgp
 {% endif %}
 exit
 !
