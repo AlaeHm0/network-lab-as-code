@@ -25,7 +25,12 @@ case "${1:-}" in
     echo "b-edge now announces 10.3.10.0/24 (site C's LAN)"
     ;;
   fix)
+    # Restoring the MTU isn't enough: ospfd keeps the MTU it read when the interface came
+    # up. Bounce the link so it re-reads it, then restart the adjacency on both sides.
     docker exec "clab-$LAB-a-core" ip link set eth1 mtu 1500
+    docker exec "clab-$LAB-a-core" ip link set eth1 down
+    docker exec "clab-$LAB-a-core" ip link set eth1 up
+    vtysh a-core -c 'clear ip ospf process'
     vtysh b-edge -c 'configure terminal' \
       -c 'router bgp 65002' -c 'address-family ipv4 unicast' -c 'no network 10.3.10.0/24' \
       -c 'exit-address-family' -c 'exit' \

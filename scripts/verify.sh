@@ -51,7 +51,7 @@ for src in host-a host-b host-c; do
 done
 
 echo "== Path host-a -> host-c"
-docker exec "clab-$LAB-host-a" traceroute -n -w 1 -q 1 "${ip[host-c]}" 2>&1 | sed 's/^/  /'
+docker exec "clab-$LAB-host-a" traceroute -n -m 6 -w 1 -q 1 "${ip[host-c]}" 2>&1 | sed 's/^/  /'
 
 echo
 if [ $fails -eq 0 ]; then echo "ALL CHECKS PASSED"; else echo "$fails CHECK(S) FAILED"; fi
