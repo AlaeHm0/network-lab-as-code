@@ -37,7 +37,12 @@ declare -A ip=([host-a]=10.1.10.10 [host-b]=10.2.10.10 [host-c]=10.3.10.10)
 for src in host-a host-b host-c; do
   for dst in host-a host-b host-c; do
     [ "$src" = "$dst" ] && continue
-    if docker exec "clab-$LAB-$src" ping -c 2 -W 1 -q "${ip[$dst]}" >/dev/null 2>&1; then
+    # Sessions being up doesn't mean routes have reached every router yet
+    # (BGP -> OSPF redistribution takes a few more seconds): retry until the deadline.
+    ok=0
+    until docker exec "clab-$LAB-$src" ping -c 2 -W 1 -q "${ip[$dst]}" >/dev/null 2>&1 && ok=1 \
+      || [ $SECONDS -ge $deadline ]; do sleep 2; done
+    if [ $ok -eq 1 ]; then
       pass "$src -> $dst"
     else
       fail "$src -> $dst"
