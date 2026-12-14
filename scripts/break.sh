@@ -39,7 +39,7 @@ case "${1:-}" in
       -c 'router bgp 65002' -c 'address-family ipv4 unicast' -c 'no network 10.3.10.0/24' \
       -c 'exit-address-family' -c 'exit' \
       -c 'no ip prefix-list OWN seq 20 permit 10.3.10.0/24' \
-      -c 'no ip route 10.3.10.0/24 100.64.0.5' 2>/dev/null || true
+      -c 'no ip route 10.3.10.0/24 100.64.0.5' >/dev/null 2>&1 || true  # quiet: nothing to remove if no hijack ran
     echo "restored"
     ;;
   *)
